@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Hand Pong — Camera-Tracked 3D Ping Pong</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: #0b1020;
+      color: #f1f5f9;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      overflow: hidden;
+      user-select: none;
+    }
+    #app {
+      position: relative;
+      width: 100%; height: 100%;
+      display: flex; align-items: center; justify-content: center;
+    }
+    canvas#game {
+      width: 100%; height: 100%;
+      display: block;
+    }
+    #hud {
+      position: absolute;
+      top: 12px; left: 16px; right: 16px;
+      display: flex; justify-content: space-between; align-items: center;
+      pointer-events: none;
+      font-weight: 600;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.6);
+    }
+    .hud-center {
+      display: flex; gap: 8px; pointer-events: auto;
+    }
+    .score-pill {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 15px;
+    }
+    .hud-btn {
+      background: rgba(15, 23, 42, 0.85);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .hud-btn:hover { border-color: #38bdf8; color: #38bdf8; }
+    #pip-wrap {
+      position: absolute;
+      bottom: 14px; right: 14px;
+      width: 200px; height: 150px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 2px solid rgba(56, 189, 248, 0.5);
+      background: #020617;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+      transition: all 0.25s ease;
+    }
+    #pip-wrap.calibrating {
+      bottom: auto; right: auto;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -62%);
+      width: min(380px, 86vw);
+      height: min(285px, 64vw);
+      z-index: 25;
+      border-color: #22c55e;
+    }
+    #webcam, #pip-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+    }
+    #pip-overlay { pointer-events: none; }
+    #status {
+      position: absolute;
+      bottom: 14px; left: 16px;
+      background: rgba(15, 23, 42, 0.8);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.86);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      gap: 14px;
+      padding: 24px;
+      text-align: center;
+      z-index: 20;
+    }
+    #overlay.hidden { display: none; }
+    #overlay h1 { font-size: 28px; letter-spacing: -0.02em; }
+    #overlay p { max-width: 440px; color: #94a3b8; font-size: 15px; line-height: 1.5; }
+    #calib-panel {
+      position: absolute;
+      bottom: 12%;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      border-radius: 16px;
+      padding: 16px 22px;
+      text-align: center;
+      max-width: 420px;
+      width: 90vw;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    #calib-panel.hidden { display: none; }
+    #calib-title { font-size: 17px; font-weight: 700; color: #f8fafc; }
+    #calib-desc { font-size: 14px; color: #94a3b8; line-height: 1.4; }
+    .progress-bar {
+      width: 100%; height: 8px;
+      background: rgba(148, 163, 184, 0.2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    #calib-progress {
+      width: 0%; height: 100%;
+      background: #22c55e;
+      transition: width 0.08s linear;
+    }
+    #lb-modal {
+      position: absolute;
+      inset: 0;
+      z-index: 35;
+      background: rgba(2, 6, 23, 0.85);
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+    }
+    #lb-modal.hidden { display: none; }
+    .lb-card {
+      width: min(440px, 92vw);
+      background: #0f172a;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .lb-header { display: flex; justify-content: space-between; align-items: center; }
+    .lb-header h2 { font-size: 18px; }
+    .lb-badge {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em;
+      padding: 3px 8px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.18); color: #38bdf8;
+    }
+    #lb-list {
+      list-style: none; display: flex; flex-direction: column; gap: 8px;
+      max-height: 260px; overflow-y: auto;
+    }
+    .lb-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 12px; border-radius: 10px;
+      background: rgba(30, 41, 59, 0.7);
+      font-size: 14px;
+    }
+    .lb-empty { color: #94a3b8; font-size: 14px; text-align: center; padding: 16px 0; }
+    #pause-modal {
+      position: absolute;
+      inset: 0;
+      z-index: 32;
+      background: rgba(2, 6, 23, 0.86);
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+    }
+    #pause-modal.hidden { display: none; }
+    .pause-card {
+      width: min(400px, 92vw);
+      background: #0f172a;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 16px;
+      padding: 22px;
+      display: flex; flex-direction: column; gap: 14px;
+      text-align: center;
+    }
+    .pause-card h2 { font-size: 22px; }
+    .pause-msg { color: #94a3b8; font-size: 14px; line-height: 1.4; }
+    .settings-box {
+      background: rgba(30, 41, 59, 0.6);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+      text-align: left;
+    }
+    .settings-label {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: #94a3b8; font-weight: 700;
+    }
+    .btn-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .primary-btn {
+      background: #38bdf8;
+      color: #020617;
+      border: none;
+      padding: 11px 22px;
+      border-radius: 999px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .primary-btn:hover { background: #7dd3fc; }
+    .secondary-btn {
+      background: transparent;
+      color: #cbd5e1;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .secondary-btn:hover { border-color: #38bdf8; color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <canvas id="game"></canvas>
+    <div id="hud">
+      <div class="score-pill">You: <span id="player-score">0</span> · Rally: <span id="rally-count">0</span></div>
+      <div class="hud-center">
+        <button id="pause-btn" class="hud-btn" type="button">Pause</button>
+        <button id="lb-btn" class="hud-btn" type="button">Scores</button>
+      </div>
+      <div class="score-pill">AI: <span id="ai-score">0</span></div>
+    </div>
+    <div id="status">Initializing…</div>
+    <div id="pip-wrap">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="pip-overlay"></canvas>
+    </div>
+
+    <div id="calib-panel" class="hidden">
+      <div id="calib-title">Step 1: Show Your Hand</div>
+      <div id="calib-desc">Hold one hand up in front of the camera until the green dot locks onto your palm.</div>
+      <div class="progress-bar"><div id="calib-progress"></div></div>
+      <div class="btn-row">
+        <button id="calib-skip-btn" class="secondary-btn" type="button">Use Default Range</button>
+      </div>
+    </div>
+
+    <div id="pause-modal" class="hidden">
+      <div class="pause-card">
+        <h2 id="pause-title">Game Paused</h2>
+        <p id="pause-msg" class="pause-msg">Take a breather. Tap Resume when you're ready to play.</p>
+        <button id="resume-btn" class="primary-btn" type="button">Resume Playing</button>
+        <button id="reset-btn" class="secondary-btn" type="button">Reset Match</button>
+        <div class="settings-box">
+          <div class="settings-label">Settings</div>
+          <div class="btn-row">
+            <button id="recalibrate-btn" class="secondary-btn" type="button">Calibrate Hand</button>
+            <button id="music-btn" class="secondary-btn" type="button">8-Bit Music: ON</button>
+          </div>
+        </div>
+        <button id="quit-btn" class="secondary-btn" type="button" style="border-color: rgba(244, 63, 94, 0.5); color: #fda4af;">Quit Game</button>
+      </div>
+    </div>
+
+    <div id="lb-modal" class="hidden">
+      <div class="lb-card">
+        <div class="lb-header">
+          <h2>Hand Pong Scoreboard</h2>
+          <span id="lb-platform" class="lb-badge">WEB</span>
+        </div>
+        <ul id="lb-list"></ul>
+        <div class="btn-row">
+          <button id="lb-close-btn" class="primary-btn" type="button">Back to Game</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="overlay">
+      <h1>Hand Pong</h1>
+      <p>Track your hand with the camera to hit the ball as it flies toward the screen. Quick 4-second calibration maps your comfortable reach to the full court.</p>
+      <div class="btn-row">
+        <button id="start-btn" class="primary-btn" type="button">Enable Camera &amp; Calibrate</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="./game.js"></script>
+</body>
+</html>

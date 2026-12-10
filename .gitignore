@@ -1,0 +1,4 @@
+target/
+node_modules/
+platforms/reddit-devvit/node_modules/
+.devvit/
